@@ -1,4 +1,5 @@
 import { createLocalVue, shallowMount } from '@vue/test-utils'
+import flushPromises from 'flush-promises'
 import netlifyIdentity from 'netlify-identity-widget'
 import VueRouter from 'vue-router'
 import Vuex from 'vuex'
@@ -32,7 +33,11 @@ describe('Login.vue', () => {
     }
     const store = new Vuex.Store({
       state: {
-        currentUser: true,
+        currentUser: {
+          app_metadata: {
+            roles: ['gitgateway']
+          }
+        },
         lastPage: 'edit'
       },
       mutations,
@@ -49,16 +54,27 @@ describe('Login.vue', () => {
     expect(wrapper.vm.$route.path).toBe(`/${store.state.lastPage}`)
   })
 
-  it('netlify-identity-widgetでログインしたら最後に開いたパスに飛ばすmutationが呼ばれ、lastPageに遷移する', () => {
+  it('netlify-identity-widgetでログインしたら最後に開いたパスに飛ばすmutationが呼ばれ、lastPageに遷移する', async () => {
     const mutations = {
       getCurrentUser: jest.fn(),
       updateLastPage: jest.fn()
     }
+    let updateCurrentUserCallCount = 0
     const actions = {
-      updateCurrentUser: jest.fn()
+      updateCurrentUser: jest.fn(({ state }) => {
+        updateCurrentUserCallCount += 1
+        if (updateCurrentUserCallCount > 1) {
+          state.currentUser = {
+            app_metadata: {
+              roles: ['gitgateway']
+            }
+          }
+        }
+      })
     }
     const store = new Vuex.Store({
       state: {
+        currentUser: null,
         lastPage: 'edit'
       },
       mutations,
@@ -73,8 +89,43 @@ describe('Login.vue', () => {
 
     expect(actions.updateCurrentUser).toHaveBeenCalled()
     expect(netlifyIdentity.on).toHaveBeenCalled()
+    await flushPromises()
     expect(mutations.updateLastPage).toHaveBeenCalled()
     expect(wrapper.vm.$route.path).toBe(`/${store.state.lastPage}`)
+  })
+
+  it('gitgateway roleがないとき権限がないことを表示して遷移しない', async () => {
+    const mutations = {
+      getCurrentUser: jest.fn(),
+      updateLastPage: jest.fn()
+    }
+    const actions = {
+      updateCurrentUser: jest.fn()
+    }
+    const store = new Vuex.Store({
+      state: {
+        currentUser: {
+          app_metadata: {
+            roles: []
+          }
+        },
+        lastPage: 'edit'
+      },
+      mutations,
+      actions
+    })
+    const testRouter = new VueRouter()
+    const push = jest.spyOn(testRouter, 'push')
+    const wrapper = shallowMount(Login, {
+      localVue,
+      router: testRouter,
+      store
+    })
+
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Git Gatewayの権限がありません')
+    expect(mutations.updateLastPage).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
   })
 
   it('遷移する時はログインモーダルが閉じられる', () => {
